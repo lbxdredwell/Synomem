@@ -34,7 +34,9 @@ label{font-weight:700}
 .good-t{color:var(--good-ink);font-weight:700}.bad-t{color:var(--bad-ink);font-weight:700}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
 footer{margin-top:32px}
-.mark{font-size:.8rem;padding:5px 10px;margin:0 0 10px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+.head h2,.head p{margin:0;min-width:0;align-self:center}
+.mark{flex:none;width:44px;height:44px;padding:0;font-size:1.35rem;line-height:1}
 .list{max-height:240px;overflow-y:auto;border:2px solid var(--line);border-radius:6px;margin:-4px 0 12px}
 .list:empty{display:none}
 .list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;font-weight:500}
@@ -102,10 +104,46 @@ function star(w) {
     save(); paint(); markLabel();
   }, "mark");
   const paint = () => {
-    b.textContent = store.b[w.w] ? "★ Bookmarked" : "☆ Bookmark";
+    b.textContent = store.b[w.w] ? "★" : "☆";
+    b.title = store.b[w.w] ? "Remove bookmark" : "Bookmark";
+    b.setAttribute("aria-label", "Bookmark");
     b.setAttribute("aria-pressed", !!store.b[w.w]);
   };
   paint(); return b;
+}
+// the word (or a line of text) with its bookmark in the top corner
+function heading(w, left) {
+  const d = el("div", null, {className:"head"});
+  d.append(left || el("h2", w.w), star(w));
+  return d;
+}
+
+// the session in progress is saved so that a refresh picks up on the same word
+const SESSION = KEY+"-session";
+let current = null;
+function keep() {
+  try {
+    localStorage.setItem(SESSION, JSON.stringify({day:today(), mode, tag:$("cat").value, total, seenCount, done, right,
+      current: current && current.w, queue: queue.map(w => w.w), retried: [...retried]}));
+  } catch(e) {}
+}
+function press() { for (const b of $("nav").children) b.setAttribute("aria-pressed", b.dataset.m === mode); }
+function resume() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION));
+    if (!s || s.day !== today() || !MODES[s.mode]) return false;
+    const find = n => WORDS.find(w => w.w === n);
+    const words = (s.current ? [s.current] : []).concat(s.queue).map(find).filter(Boolean);
+    if (!words.length) return false;
+    $("cat").value = s.tag;
+    if ($("cat").value !== s.tag) return false;
+    mode = s.mode; queue = words; retried = new Set(s.retried);
+    ({total, done, right, seenCount} = s);
+    // the unfinished word is about to be shown again, so do not count it twice
+    if (s.current && !retried.has(s.current)) seenCount--;
+    press(); next();
+    return true;
+  } catch(e) { return false; }
 }
 
 function start(m) {
@@ -120,11 +158,15 @@ function start(m) {
   // bookmarks can be studied at any time, whether or not they are due
   if ($("cat").value === "@b") queue = shuffle(scope()).slice(0, size);
   total = queue.length; seenCount = 0;
-  for (const b of $("nav").children) b.setAttribute("aria-pressed", b.dataset.m === m);
+  press();
   next();
 }
 
 function grade(w, ok) {
+  record(w, ok);
+  current = null; keep();
+}
+function record(w, ok) {
   const k = mode+"|"+w.w, old = store.p[k] || {lv:0};
   const again = retried.has(w.w);
   // practising early (from bookmarks) must not push a word further out
@@ -141,12 +183,14 @@ function next() {
   const learned = scope().filter(w => store.p[mode+"|"+w.w]).length;
   $("status").textContent = `${queue.length} left · ${right}/${done} correct · ${learned} of ${scope().length} words started`;
   if (!queue.length) {
+    current = null; keep();
     c.append(el("h2","Session done"), el("p", done ? `${right} of ${done} answers correct.` : "Nothing to study here in this mode today."));
     if (done) c.append(button("Another session", () => start(mode), "main"));
     return;
   }
   const w = queue.shift();
   if (!retried.has(w.w)) seenCount++;
+  current = w; keep();
   ({study:study, def:choice, syn:choice, rec:recall, use:sentence})[mode](w, c);
   window.scrollTo(0, 0);
 }
@@ -187,7 +231,7 @@ function options(w, c, isDef, answered) {
 }
 
 function choice(w, c) {
-  c.append(el("h2", w.w), star(w));
+  c.append(heading(w));
   options(w, c, mode === "def", ok => { grade(w, ok); c.append(details(w)); proceed(c); });
 }
 
@@ -197,7 +241,7 @@ function study(w, c) {
   const steps = 1 + (hasSyn ? 1 : 0) + (again ? 0 : 1);
   let step = 0, allRight = true;
   const progress = el("p", "", {className:"mute"});
-  c.append(progress, el("h2", w.w), star(w));
+  c.append(progress, heading(w));
   const section = title => {
     step++;
     progress.textContent = `${again ? "Retry" : `Word ${seenCount} of ${total}`} · Step ${step} of ${steps}`;
@@ -250,7 +294,7 @@ function recall(w, c) {
   const finish = ok => {
     input.disabled = true; row.remove(); list.remove(); hint.remove(); msg.remove();
     if (typo) typo.remove();
-    c.append(el("p", ok ? "✓ Correct" : "✗ The word was: "+w.w, {className: ok?"good-t":"bad-t"}), details(w), star(w));
+    c.append(heading(w, el("p", ok ? "✓ Correct" : "✗ The word was: "+w.w, {className: ok?"good-t":"bad-t"})), details(w));
     // a word that needed extra letters still counts as a miss
     grade(w, ok && !missed); proceed(c);
   };
@@ -302,7 +346,7 @@ function sentenceBox(w, c, finished) {
 }
 
 function sentence(w, c) {
-  c.append(el("h2", w.w), star(w), el("p", w.d));
+  c.append(heading(w), el("p", w.d));
   if (w.s) c.append(el("p", "Synonyms: "+w.s, {className:"mute"}));
   sentenceBox(w, c, confident => { if (confident !== null) grade(w, confident); next(); }).focus();
 }
@@ -328,7 +372,7 @@ $("file").onchange = async e => {
   } catch(err) { alert("That is not a Synomem backup file."); }
   e.target.value = "";
 };
-start("study");
+if (!resume()) start("study");
 
 // Chrome fires this when the page can be installed; the button then opens its prompt.
 let offer = null;
