@@ -5,8 +5,8 @@
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
- "background_color": "#f6f4ef",
- "theme_color": "#3f5fa8",
+ "background_color": "#101010",
+ "theme_color": "#101010",
  "icons": [
   {
    "src": "icon-brain-192.png",
